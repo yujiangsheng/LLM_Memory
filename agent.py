@@ -37,14 +37,15 @@ Maintainer: Jiangsheng Yu
 6. 周期性地将高重要性的长期记忆巩固到持久记忆
 """
 
+import json
 import logging
 import math
 import time
 import torch
 import torch.nn.functional as F
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, List, Dict, Any, Tuple
-
-from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from config import AgentConfig
 from device import get_device, get_device_info
@@ -58,14 +59,20 @@ from memory.memory_router import MemoryRouter, MemoryType, RouteDecision
 logger = logging.getLogger(__name__)
 
 # ── 内容分类触发词 (模块级常量，避免每次调用重建) ──────────
+# 用于 _try_persist_important_info() 中的关键词匹配，
+# 当用户输入包含这些触发词时自动持久化到对应类别。
+
+# 偏好类: 匹配 → category="preference"，写入持久记忆
 _PREFERENCE_TRIGGERS = (
     "我喜欢", "我不喜欢", "我偏好", "我讨厌", "我更喜欢",
     "我习惯", "对我来说", "我觉得", "我认为",
 )
+# 事实类: 匹配 → category="fact"，写入持久记忆
 _FACT_TRIGGERS = (
     "我叫", "我是", "我住在", "我的工作", "我在",
     "我今年", "我的名字", "我来自",
 )
+# 指令类: 匹配 → category="instruction"，写入持久记忆
 _INSTRUCTION_TRIGGERS = (
     "请记住", "记住", "以后", "以后请", "帮我记",
     "不要忘记", "永远记住", "一直",
@@ -105,7 +112,8 @@ class MemoryAgent:
         )
         logger.info(f"设备信息: {get_device_info(self.device)}")
 
-        # 2. 加载 LLM
+        # 2. 加载后端
+        self._backend = self.config.backend
         self._load_model()
 
         # 3. 初始化四层记忆 + 路由器
@@ -119,10 +127,65 @@ class MemoryAgent:
         # 5. 设置系统提示词
         self.working_memory.set_system_prompt(self.config.system_prompt)
 
+        # 6. 压力测试快速模式 (关闭 LLM 路由, 缩短生成)
+        self._stress_mode = False
+
         logger.info("✓ 记忆管理智能体初始化完成")
 
+    def set_stress_mode(self, enabled: bool):
+        """
+        启用/关闭压力测试快速模式
+
+        快速模式优化 (降低延迟, 牺牲回复质量):
+          - 跳过 LLM 意图分类 (仅用关键词路由)
+          - num_predict 512 → 128 (缩短生成长度)
+        """
+        self._stress_mode = enabled
+        logger.info(f"压力测试模式: {'开启' if enabled else '关闭'}")
+
     def _load_model(self):
-        """加载 Qwen2.5-7B-Instruct 模型和分词器"""
+        """加载模型后端 (Ollama 或 transformers)"""
+        if self._backend == "ollama":
+            self._load_ollama()
+        else:
+            self._load_transformers()
+
+    def _load_ollama(self):
+        """验证 Ollama 服务可用并预热模型"""
+        cfg = self.config.ollama
+        logger.info(f"使用 Ollama 后端: {cfg.base_url}")
+        logger.info(f"  对话模型: {cfg.chat_model}")
+        logger.info(f"  嵌入模型: {cfg.embedding_model}")
+
+        # 验证服务可达
+        try:
+            req = urllib.request.Request(f"{cfg.base_url}/api/tags")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read())
+            available = [m["name"] for m in data.get("models", [])]
+            logger.info(f"Ollama 可用模型: {available}")
+        except Exception as e:
+            raise RuntimeError(f"Ollama 服务不可达 ({cfg.base_url}): {e}")
+
+        # 预热对话模型（触发 Ollama 加载模型到内存）
+        logger.info(f"预热对话模型: {cfg.chat_model}")
+        self._ollama_chat(
+            [{"role": "user", "content": "hi"}],
+            num_predict=1, temperature=0.0
+        )
+
+        # 预热嵌入模型
+        logger.info(f"预热嵌入模型: {cfg.embedding_model}")
+        self._ollama_embedding("warmup")
+
+        self._hidden_size = cfg.embedding_dim
+        self.config.long_term_memory.memory_dim = self._hidden_size
+        logger.info(f"✓ Ollama 后端就绪 (embedding_dim={self._hidden_size})")
+
+    def _load_transformers(self):
+        """加载 Qwen2.5-7B-Instruct 模型和分词器 (transformers 后端)"""
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
         model_name = self.config.model.model_name
         logger.info(f"加载模型: {model_name}")
 
@@ -164,14 +227,14 @@ class MemoryAgent:
         logger.info(f"✓ 模型加载完成: {model_name}")
 
         # 获取模型隐藏层维度
-        hidden_size = self.model.config.hidden_size
-        logger.info(f"模型 hidden_size: {hidden_size}")
+        self._hidden_size = self.model.config.hidden_size
+        logger.info(f"模型 hidden_size: {self._hidden_size}")
         # 更新长期记忆配置维度
-        self.config.long_term_memory.memory_dim = hidden_size
+        self.config.long_term_memory.memory_dim = self._hidden_size
 
     def _init_memories(self):
         """初始化四层记忆 + 路由器"""
-        hidden_size = self.model.config.hidden_size
+        hidden_size = self._hidden_size
 
         # 工作记忆
         self.working_memory = WorkingMemory(self.config.working_memory)
@@ -216,43 +279,91 @@ class MemoryAgent:
         logger.info(f"  外部记忆: {self.external_memory}")
         logger.info(f"  记忆路由: LLM={self.config.memory_router.enable_llm_routing}")
 
-    @torch.no_grad()
+    # ══════════════════════════════════════════════════════
+    # Ollama HTTP 辅助方法
+    # ══════════════════════════════════════════════════════
+
+    def _ollama_chat(self, messages: List[dict], **overrides) -> str:
+        """通过 Ollama /api/chat 生成回复"""
+        cfg = self.config.ollama
+        body = {
+            "model": cfg.chat_model,
+            "messages": messages,
+            "stream": False,
+            "options": {
+                "num_predict": overrides.get("num_predict", cfg.num_predict),
+                "temperature": overrides.get("temperature", cfg.temperature),
+                "top_p": overrides.get("top_p", cfg.top_p),
+                "top_k": overrides.get("top_k", cfg.top_k),
+                "repeat_penalty": overrides.get("repeat_penalty", cfg.repeat_penalty),
+            },
+        }
+        data = json.dumps(body).encode()
+        req = urllib.request.Request(
+            f"{cfg.base_url}/api/chat",
+            data=data,
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=cfg.timeout) as resp:
+            result = json.loads(resp.read())
+        return result["message"]["content"].strip()
+
+    def _ollama_embedding(self, text: str) -> List[float]:
+        """通过 Ollama /api/embeddings 获取文本嵌入向量"""
+        cfg = self.config.ollama
+        body = {"model": cfg.embedding_model, "prompt": text}
+        data = json.dumps(body).encode()
+        req = urllib.request.Request(
+            f"{cfg.base_url}/api/embeddings",
+            data=data,
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=cfg.timeout) as resp:
+            result = json.loads(resp.read())
+        return result["embedding"]
+
+    # ══════════════════════════════════════════════════════
+    # 统一接口: 嵌入 / 生成 / 摘要 / 惊奇度 / 分类
+    # ══════════════════════════════════════════════════════
+
     def _get_embedding(self, text: str) -> torch.Tensor:
-        """
-        使用 LLM 的隐藏层获取文本嵌入（带 LRU 缓存）
-
-        对超过 embedding_max_length 的长文本采用分段 mean-pooling:
-          1. 将 token 序列按 chunk_size 分段（重叠 10%）
-          2. 每段取最后一层隐藏状态的 mean-pool
-          3. 对所有段的嵌入求均值，得到全局语义表示
-
-        短文本直接取 last-token embedding（与原逻辑一致）。
-        """
-        # 先查缓存
+        """获取文本嵌入向量 (带 LRU 缓存，支持 Ollama / transformers 后端)"""
         cached = self._embedding_cache.get(text)
         if cached is not None:
             return cached.to(self.device)
 
-        max_len = self.config.model.embedding_max_length  # 默认 2048
-        chunk_size = max_len
-        overlap = max_len // 10  # 10% 重叠
+        if self._backend == "ollama":
+            vec = self._ollama_embedding(text)
+            embedding = torch.tensor([vec], dtype=torch.float32)
+        else:
+            embedding = self._get_embedding_transformers(text)
 
-        # tokenize 整段文本（不截断）
+        self._embedding_cache.put(text, embedding)
+        return embedding.to(self.device)
+
+    @torch.no_grad()
+    def _get_embedding_transformers(self, text: str) -> torch.Tensor:
+        """
+        transformers 后端: 使用 LLM 隐藏层获取嵌入
+
+        短文本: 取最后一层的最后一个 token 向量 (causal LM 特征)
+        长文本: 分段后各段 mean-pool，再对所有段取均值
+        分段重叠: chunk_size / 10，避免分段边界信息丢失
+        """
+        max_len = self.config.model.embedding_max_length
+        chunk_size = max_len
+        overlap = max_len // 10
+
         full_ids = self.tokenizer.encode(text, add_special_tokens=False)
 
         if len(full_ids) <= max_len:
-            # ---- 短文本：直接编码 ----
             inputs = self.tokenizer(
-                text,
-                return_tensors="pt",
-                truncation=True,
-                max_length=max_len,
+                text, return_tensors="pt", truncation=True, max_length=max_len,
             ).to(self.device)
             outputs = self.model(**inputs, output_hidden_states=True)
             last_hidden = outputs.hidden_states[-1]
             embedding = last_hidden[:, -1, :].detach().float()
         else:
-            # ---- 长文本：分段 mean-pool ----
             embeddings = []
             start = 0
             while start < len(full_ids):
@@ -260,79 +371,110 @@ class MemoryAgent:
                 chunk_ids = full_ids[start:end]
                 input_ids = torch.tensor([chunk_ids], device=self.device)
                 attn_mask = torch.ones_like(input_ids)
-
                 outputs = self.model(
-                    input_ids=input_ids,
-                    attention_mask=attn_mask,
+                    input_ids=input_ids, attention_mask=attn_mask,
                     output_hidden_states=True,
                 )
-                last_hidden = outputs.hidden_states[-1]  # [1, seq, hidden]
-                # mean-pool over seq dim
-                chunk_emb = last_hidden.mean(dim=1).detach().float()  # [1, hidden]
+                last_hidden = outputs.hidden_states[-1]
+                chunk_emb = last_hidden.mean(dim=1).detach().float()
                 embeddings.append(chunk_emb)
-
                 if end >= len(full_ids):
                     break
                 start += chunk_size - overlap
-
-            # 多段均值融合
-            embedding = torch.stack(embeddings, dim=0).mean(dim=0)  # [1, hidden]
+            embedding = torch.stack(embeddings, dim=0).mean(dim=0)
             logger.debug(
                 f"长文本分段嵌入: {len(full_ids)} tokens → "
                 f"{len(embeddings)} 段 (chunk={chunk_size})"
             )
-
-        # 写入缓存
-        self._embedding_cache.put(text, embedding)
         return embedding
 
-    @torch.no_grad()
     def _compute_surprise_from_loss(
         self, input_text: str, generated_text: str
     ) -> float:
         """
-        基于 Titans 的惊奇度计算
+        惊奇度计算
 
-        核心思想: 使用模型对信息的预测 loss 衡量惊奇度。
-        如果模型对某段文本的预测 loss 高，说明这段信息对模型来说是"意外的"/新奇的。
+        Ollama 后端: 基于语义相似度的启发式方法
+        transformers 后端: 基于 loss 的精确计算
+        """
+        if self._backend == "ollama":
+            return self._compute_surprise_heuristic(input_text, generated_text)
+        else:
+            return self._compute_surprise_transformers(input_text, generated_text)
 
-        公式: surprise = sigmoid(loss - baseline)
+    def _compute_surprise_heuristic(
+        self, input_text: str, generated_text: str,
+        emb_in: torch.Tensor = None, emb_out: torch.Tensor = None,
+    ) -> float:
+        """
+        Ollama 后端启发式惊奇度: 输入-输出嵌入相似度越低 → 越惊奇
+
+        计算公式:
+            sim = cosine_similarity(emb_in, emb_out)  ∈ [-1, 1]
+            surprise = clamp(1 - (sim + 1)/2 + 0.2, 0, 1)
+
+        +0.2 偏移量: cos_sim 通常在 0.6~0.9 之间，不加偏移会导致
+        惊奇度过低（< 0.2），不足以触发 surprise_gate 写入。
+        0.5 回退值: 计算异常时使用中等惊奇度，避免完全丢失写入。
         """
         try:
-            # 拼接上下文和回复
+            if emb_in is None:
+                emb_in = self._get_embedding(input_text)
+            if emb_out is None:
+                emb_out = self._get_embedding(generated_text)
+            sim = F.cosine_similarity(emb_in, emb_out, dim=-1).item()
+            surprise = max(0.0, min(1.0, 1.0 - (sim + 1.0) / 2.0 + 0.2))
+            logger.debug(f"惊奇度(启发式): sim={sim:.3f}, surprise={surprise:.3f}")
+            return surprise
+        except Exception as e:
+            logger.warning(f"惊奇度计算失败: {e}")
+            return 0.5
+
+    @torch.no_grad()
+    def _compute_surprise_transformers(
+        self, input_text: str, generated_text: str
+    ) -> float:
+        """
+        transformers 后端: 基于 cross-entropy loss 的惊奇度
+
+        计算公式:
+            surprise = sigmoid(loss - 2.5)
+
+        2.5 是 Qwen2.5-7B 在中文对话中的典型 loss 值，
+        作为 sigmoid 中心点使惊奇度在 0.5 附近分布。
+        """
+        try:
             combined = f"{input_text}\n{generated_text}"
             inputs = self.tokenizer(
-                combined,
-                return_tensors="pt",
-                truncation=True,
+                combined, return_tensors="pt", truncation=True,
                 max_length=self.config.model.embedding_max_length
             ).to(self.device)
-
             outputs = self.model(**inputs, labels=inputs["input_ids"])
             loss = outputs.loss.item()
-
-            # 归一化到 [0, 1] 区间
-            # 使用 sigmoid 函数，baseline loss 约 2-3
             surprise = 1.0 / (1.0 + math.exp(-(loss - 2.5)))
-
             logger.debug(f"惊奇度计算: loss={loss:.3f}, surprise={surprise:.3f}")
             return surprise
         except Exception as e:
             logger.warning(f"惊奇度计算失败: {e}")
-            return 0.5  # 默认中等惊奇度
+            return 0.5
+
+    def _generate_response(self, messages: List[dict]) -> str:
+        """使用 LLM 生成回复 (支持两种后端)"""
+        if self._backend == "ollama":
+            overrides = {}
+            if self._stress_mode:
+                overrides["num_predict"] = 128
+            return self._ollama_chat(messages, **overrides)
+        else:
+            return self._generate_response_transformers(messages)
 
     @torch.no_grad()
-    def _generate_response(self, messages: List[dict]) -> str:
-        """使用 LLM 生成回复"""
-        # 使用 Qwen 的 chat template
+    def _generate_response_transformers(self, messages: List[dict]) -> str:
+        """transformers 后端: 使用本地模型生成回复"""
         text = self.tokenizer.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=True
+            messages, tokenize=False, add_generation_prompt=True
         )
-
         inputs = self.tokenizer(text, return_tensors="pt").to(self.device)
-
         outputs = self.model.generate(
             **inputs,
             max_new_tokens=self.config.model.max_new_tokens,
@@ -343,31 +485,13 @@ class MemoryAgent:
             do_sample=self.config.model.do_sample,
             pad_token_id=self.tokenizer.pad_token_id
         )
-
-        # 只取新生成的 token
         new_tokens = outputs[0][inputs["input_ids"].shape[1]:]
-        response = self.tokenizer.decode(new_tokens, skip_special_tokens=True)
+        return self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
 
-        return response.strip()
-
-    @torch.no_grad()
     def _summarize_messages(self, raw_text: str) -> str:
-        """
-        使用 LLM 生成高密度对话摘要
-
-        被注入到 WorkingMemory 作为摘要回调。
-        接受最多 12000 字符输入，输出限制 500 tokens。
-
-        Args:
-            raw_text: 需要摘要的原始对话文本
-
-        Returns:
-            压缩后的摘要文本
-        """
-        # 按模型能力裁切输入 (留空间给系统提示和生成)
+        """使用 LLM 生成对话摘要 (支持两种后端)"""
         max_input_chars = 12000
         truncated = raw_text[:max_input_chars]
-
         messages = [
             {
                 "role": "system",
@@ -383,22 +507,28 @@ class MemoryAgent:
                 "content": f"请总结以下对话:\n\n{truncated}",
             },
         ]
+
+        if self._backend == "ollama":
+            return self._ollama_chat(
+                messages, num_predict=500, temperature=0.3
+            )
+        else:
+            return self._summarize_transformers(messages)
+
+    @torch.no_grad()
+    def _summarize_transformers(self, messages: List[dict]) -> str:
+        """transformers 后端摘要"""
         text = self.tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )
         inputs = self.tokenizer(text, return_tensors="pt").to(self.device)
         outputs = self.model.generate(
-            **inputs,
-            max_new_tokens=500,
-            temperature=0.3,
-            top_p=0.9,
-            do_sample=True,
-            repetition_penalty=1.1,
+            **inputs, max_new_tokens=500, temperature=0.3,
+            top_p=0.9, do_sample=True, repetition_penalty=1.1,
             pad_token_id=self.tokenizer.pad_token_id,
         )
         new_tokens = outputs[0][inputs["input_ids"].shape[1]:]
-        summary = self.tokenizer.decode(new_tokens, skip_special_tokens=True)
-        return summary.strip()
+        return self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
 
     def _compute_dynamic_budget(self) -> int:
         """
@@ -467,7 +597,7 @@ class MemoryAgent:
         # ---------- 路由决策 ----------
         decision = self.memory_router.route(
             query,
-            llm_classify_fn=self._classify_query,
+            llm_classify_fn=None if self._stress_mode else self._classify_query,
         )
         selected = set(decision.selected_memories)
         logger.info(
@@ -574,23 +704,30 @@ class MemoryAgent:
     def _classify_query(self, query: str) -> str:
         """
         使用 LLM 对查询进行意图分类 (轻量级推理)
+
+        仅在关键词路由未命中时调用，num_predict=10 以最小化延迟。
+        返回值为 QUERY_TYPE_MEMORY_MAP 的 key 之一。
         """
         messages = MemoryRouter.build_classify_prompt(query)
-        text = self.tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
-        inputs = self.tokenizer(text, return_tensors="pt").to(self.device)
-        with torch.no_grad():
-            outputs = self.model.generate(
-                **inputs,
-                max_new_tokens=10,
-                temperature=0.1,
-                do_sample=False,
-                pad_token_id=self.tokenizer.pad_token_id,
+
+        if self._backend == "ollama":
+            result = self._ollama_chat(
+                messages, num_predict=10, temperature=0.1
             )
-        new_tokens = outputs[0][inputs["input_ids"].shape[1]:]
-        result = self.tokenizer.decode(new_tokens, skip_special_tokens=True)
-        return result.strip().lower()
+            return result.strip().lower()
+        else:
+            text = self.tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
+            inputs = self.tokenizer(text, return_tensors="pt").to(self.device)
+            with torch.no_grad():
+                outputs = self.model.generate(
+                    **inputs, max_new_tokens=10, temperature=0.1,
+                    do_sample=False, pad_token_id=self.tokenizer.pad_token_id,
+                )
+            new_tokens = outputs[0][inputs["input_ids"].shape[1]:]
+            result = self.tokenizer.decode(new_tokens, skip_special_tokens=True)
+            return result.strip().lower()
 
     # ── 外部记忆操作接口 ──────────────────────────────
 
@@ -633,13 +770,29 @@ class MemoryAgent:
         1. 计算惊奇度
         2. 根据惊奇度决定是否写入长期记忆
         3. 周期性巩固到持久记忆
-        """
-        # 1. 计算惊奇度
-        surprise = self._compute_surprise_from_loss(user_input, response)
 
-        # 2. 获取嵌入
+        优化: Ollama后端并行计算 input/output embedding,
+              复用 mean(emb_in, emb_out) 作为 combined embedding,
+              减少 HTTP 调用 4→2 次。
+        """
         combined_text = f"用户: {user_input}\n助手: {response}"
-        embedding = self._get_embedding(combined_text)
+
+        if self._backend == "ollama":
+            # 并行获取 input + output 嵌入 (2次HTTP → 并发)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_in = pool.submit(self._get_embedding, user_input)
+                fut_out = pool.submit(self._get_embedding, response)
+                emb_in = fut_in.result()
+                emb_out = fut_out.result()
+            # 惊奇度直接使用已有嵌入
+            surprise = self._compute_surprise_heuristic(
+                user_input, response, emb_in=emb_in, emb_out=emb_out
+            )
+            # 复用: combined ≈ mean(in, out), 免去第3次 HTTP
+            embedding = ((emb_in + emb_out) / 2.0)
+        else:
+            surprise = self._compute_surprise_from_loss(user_input, response)
+            embedding = self._get_embedding(combined_text)
 
         # 3. 尝试写入长期记忆（由惊奇度门控）
         self.long_term_memory.write(
@@ -778,7 +931,8 @@ class MemoryAgent:
             # 1. 添加用户消息到工作记忆
             overflow = self.working_memory.add_message("user", user_input)
 
-            # 如果有溢出的消息，也写入长期记忆
+            # 如果有溢出的消息，写入长期记忆 (中等惊奇度 0.4)
+            # 说明: 溢出消息已离开工作记忆窗口，给予默认中等重要性
             if overflow:
                 for msg in overflow:
                     emb = self._get_embedding(msg.content)
@@ -817,11 +971,16 @@ class MemoryAgent:
             return f"抱歉，处理过程中出现错误: {e}"
 
     def get_status(self) -> Dict[str, Any]:
-        """获取智能体状态"""
+        """获取智能体全量状态，供 API 和快照采集使用"""
+        if self._backend == "ollama":
+            model_name = self.config.ollama.chat_model
+        else:
+            model_name = self.config.model.model_name
         return {
             "turn_count": self.turn_count,
             "device": str(self.device),
-            "model": self.config.model.model_name,
+            "backend": self._backend,
+            "model": model_name,
             "embedding_cache": self._embedding_cache.get_stats(),
             "working_memory": self.working_memory.get_stats(),
             "long_term_memory": self.long_term_memory.get_stats(),

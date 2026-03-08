@@ -1,10 +1,16 @@
 """
-LLM 记忆管理智能体 - 主入口
+LLM 记忆管理智能体 - 主入口 (CLI)
 ================================
 基于 Google Titans 思想的四层记忆管理系统
 
 Author: Jiangsheng Yu
 Maintainer: Jiangsheng Yu
+
+启动模式:
+    交互式对话 (默认):  用户输入 → 记忆路由 → LLM 回复
+    演示模式 (--demo):   自动运行 6 轮预设对话
+    状态查看 (--status): 打印四层记忆 + 缓存状态
+    清空 (--clear):        重置所有记忆
 
 使用方法:
     python main.py                          # 交互式对话
@@ -20,7 +26,7 @@ import sys
 import signal
 import logging
 
-from config import AgentConfig, ModelConfig
+from config import AgentConfig, build_config_from_args
 from agent import MemoryAgent
 
 
@@ -77,16 +83,8 @@ def parse_args():
 
 
 def build_config(args) -> AgentConfig:
-    """从命令行参数构建配置"""
-    config = AgentConfig()
-    config.model.model_name = args.model
-    config.model.max_new_tokens = args.max_tokens
-    config.model.temperature = args.temperature
-    config.device.prefer_gpu = not args.no_gpu
-    config.device.prefer_mps = not args.no_mps
-    config.log_level = args.log_level
-    if hasattr(args, 'no_llm_routing') and args.no_llm_routing:
-        config.memory_router.enable_llm_routing = False
+    """从命令行参数构建 AgentConfig，未指定的字段使用默认值"""
+    return build_config_from_args(args)
     return config
 
 
@@ -156,7 +154,12 @@ def run_demo(agent: MemoryAgent):
 
 
 def interactive_chat(agent: MemoryAgent):
-    """交互式对话循环"""
+    """
+    交互式对话循环
+
+    支持 / 前缀命令 (/status, /memory, /load, /quit 等)
+    和普通文本对话。SIGINT (Ctrl+C) 会触发优雅保存后退出。
+    """
     print_banner()
     print_help()
 

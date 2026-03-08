@@ -1,6 +1,14 @@
 """
 设备选择模块
-优先级: CUDA GPU > Apple MPS > CPU
+=============
+根据硬件环境自动选择最优计算设备。
+
+选择优先级: NVIDIA CUDA GPU > Apple MPS (Metal) > CPU
+
+典型用法::
+
+    device = get_device()
+    tensor = tensor.to(device)
 """
 
 import logging

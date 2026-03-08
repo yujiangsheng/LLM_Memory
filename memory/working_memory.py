@@ -115,7 +115,8 @@ class WorkingMemory:
         """
         self._compress_count += 1
 
-        # 保留最近 2/3 的对话（比原来的 1/2 保留更多近期上下文）
+        # 保留最近 2/3 的对话
+        # 相比 1/2，2/3 保留更多近期上下文，牢牺了压缩效率换取对话连贯性
         keep_count = (self.config.max_turns * 2) // 3
         overflow = self.messages[:-keep_count]
         self.messages = self.messages[-keep_count:]

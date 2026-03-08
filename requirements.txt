@@ -1,5 +1,12 @@
+# 核心依赖
 torch>=2.1.0
+flask>=3.0.0
+
+# transformers 后端 (可选, --backend transformers 时需要)
 transformers>=4.37.0
 accelerate>=0.25.0
 sentencepiece>=0.1.99
 protobuf>=3.20.0
+
+# Ollama 后端 (默认, 需安装 ollama 并运行服务)
+# pip install 无额外依赖，使用 stdlib urllib

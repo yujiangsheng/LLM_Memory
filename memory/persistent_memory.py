@@ -199,15 +199,18 @@ class PersistentMemory:
         if not candidates:
             return []
 
-        # 计算相似度
+        # 计算相似度 — 先统一维度再 stack
         ids = list(candidates.keys())
-        embs = torch.stack([candidates[eid].float() for eid in ids])
-
-        # 维度适配
-        if query.shape[-1] != embs.shape[-1]:
-            min_dim = min(query.shape[-1], embs.shape[-1])
-            query = query[..., :min_dim]
-            embs = embs[..., :min_dim]
+        target_dim = query.shape[-1]
+        unified = []
+        for eid in ids:
+            e = candidates[eid].float()
+            if e.shape[-1] > target_dim:
+                e = e[..., :target_dim]
+            elif e.shape[-1] < target_dim:
+                e = F.pad(e, (0, target_dim - e.shape[-1]))
+            unified.append(e)
+        embs = torch.stack(unified)
 
         query_norm = F.normalize(query, dim=-1)
         embs_norm = F.normalize(embs, dim=-1)
@@ -313,11 +316,19 @@ class PersistentMemory:
             query = query.squeeze(0)
 
         eids = list(self.entry_embeddings.keys())
-        embs = torch.stack([self.entry_embeddings[eid].float() for eid in eids])
+        target_dim = query.shape[-1]
+        unified = []
+        for eid in eids:
+            e = self.entry_embeddings[eid].float()
+            if e.shape[-1] > target_dim:
+                e = e[..., :target_dim]
+            elif e.shape[-1] < target_dim:
+                e = F.pad(e, (0, target_dim - e.shape[-1]))
+            unified.append(e)
+        embs = torch.stack(unified)
 
-        min_dim = min(query.shape[-1], embs.shape[-1])
-        q_norm = F.normalize(query[:min_dim].unsqueeze(0), dim=-1)
-        e_norm = F.normalize(embs[:, :min_dim], dim=-1)
+        q_norm = F.normalize(query.unsqueeze(0), dim=-1)
+        e_norm = F.normalize(embs, dim=-1)
         sims = torch.mm(q_norm, e_norm.t()).squeeze(0)
 
         max_val, max_idx = sims.max(dim=0)
@@ -326,7 +337,17 @@ class PersistentMemory:
         return None
 
     def _evict_least_important(self):
-        """驱逐最不重要的记忆"""
+        """
+        驱逐最不重要的记忆条目
+
+        综合评分公式:
+            score = importance * 0.6 + recency * 0.3 + frequency * 0.1
+
+        权重设计:
+          - importance (60%): 核心权重，高惊奇度/手动标记的记忆被保留
+          - recency (30%): 按天衰减 1/(1 + days_since_access)，近期活跃的记忆更重要
+          - frequency (10%): min(access_count/10, 1.0)，被频繁检索的记忆获加分
+        """
         if not self.entries:
             return
 

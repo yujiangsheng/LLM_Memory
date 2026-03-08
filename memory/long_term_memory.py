@@ -60,7 +60,10 @@ class SurpriseGate(nn.Module):
 
     其中 M(x) 是从记忆中检索到的与 x 最相关的内容。
     如果 x 与记忆中已有内容差异大，惊奇度高。
-    """
+    网络结构: Linear(2d→1d) + ReLU + Linear(d→1) + Sigmoid
+    - 两层 MLP 提供非线性建模能力，单层无法捕捉复杂的惊奇模式
+    - ReLU 而非 Tanh: 避免梯度消失，且惊奇度不需要负值特征
+    - Sigmoid 输出: 确保惊奇度在 [0, 1] 范围内    """
 
     def __init__(self, dim: int):
         super().__init__()

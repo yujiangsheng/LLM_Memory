@@ -256,7 +256,13 @@ class ExternalMemory:
     # ── 内部方法 ──────────────────────────────────────────
 
     def _split_text(self, text: str) -> List[str]:
-        """基于字符长度的滑动窗口分块"""
+        """
+        基于字符长度的滑动窗口分块
+
+        策略: 先按 chunk_size 切分，然后尝试在句号/换行等
+        自然边界处断开 (仅在后半段查找，避免过短切片)。
+        相邻 chunk 有 chunk_overlap 字符的重叠，确保跨块信息不丢失。
+        """
         chunks = []
         start = 0
         while start < len(text):

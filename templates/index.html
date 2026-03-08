@@ -1,0 +1,1431 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🧠 Titans 记忆管理智能体</title>
+<style>
+/* ── 基础 ─────────────────────────────────────── */
+:root {
+  --bg: #0f1117;
+  --bg2: #161b22;
+  --bg3: #1c2333;
+  --border: #30363d;
+  --text: #e6edf3;
+  --text2: #8b949e;
+  --accent: #58a6ff;
+  --green: #3fb950;
+  --yellow: #d29922;
+  --orange: #db6d28;
+  --red: #f85149;
+  --purple: #bc8cff;
+  --cyan: #39d2c0;
+  --radius: 10px;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+/* ── 顶栏 ─────────────────────────────────────── */
+.header {
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+.header h1 { font-size: 18px; font-weight: 600; }
+.header h1 span { color: var(--accent); }
+.header-meta { display: flex; gap: 18px; align-items: center; font-size: 13px; color: var(--text2); }
+.status-dot {
+  display: inline-block; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--green); margin-right: 5px;
+}
+.header-actions { display: flex; gap: 8px; }
+.btn {
+  padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg3); color: var(--text); font-size: 12px; cursor: pointer;
+  transition: .15s;
+}
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn-danger:hover { border-color: var(--red); color: var(--red); }
+
+/* ── 导航标签 ─────────────────────────────────── */
+.tabs {
+  display: flex;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+  padding: 0 24px;
+  gap: 4px;
+}
+.tab {
+  padding: 10px 18px;
+  font-size: 13px;
+  color: var(--text2);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: .15s;
+  user-select: none;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* ── 主体布局 ─────────────────────────────────── */
+.main { padding: 20px 24px; }
+.panel { display: none; }
+.panel.active { display: block; }
+
+/* ── 卡片网格 ─────────────────────────────────── */
+.grid { display: grid; gap: 16px; }
+.grid-2 { grid-template-columns: repeat(2, 1fr); }
+.grid-3 { grid-template-columns: repeat(3, 1fr); }
+.grid-4 { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 1200px) { .grid-4, .grid-3 { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 768px) { .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; } }
+
+.card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+}
+.card-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 14px;
+}
+.card-title {
+  font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px;
+}
+.card-icon { font-size: 18px; }
+.card-badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 10px;
+  background: var(--bg3); color: var(--text2); border: 1px solid var(--border);
+}
+
+/* ── 统计数值 ─────────────────────────────────── */
+.stat-row { display: flex; justify-content: space-between; padding: 6px 0; }
+.stat-label { color: var(--text2); font-size: 13px; }
+.stat-value { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* ── 进度条 ───────────────────────────────────── */
+.progress-bar {
+  height: 6px; background: var(--bg3); border-radius: 3px;
+  margin-top: 8px; overflow: hidden;
+}
+.progress-fill {
+  height: 100%; border-radius: 3px; transition: width .4s ease;
+}
+.progress-green { background: var(--green); }
+.progress-accent { background: var(--accent); }
+.progress-yellow { background: var(--yellow); }
+.progress-orange { background: var(--orange); }
+
+/* ── 条目列表 ─────────────────────────────────── */
+.entry-list { max-height: 400px; overflow-y: auto; }
+.entry-item {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.entry-item:last-child { border-bottom: none; }
+.entry-meta { color: var(--text2); font-size: 11px; margin-top: 4px; }
+.entry-tag {
+  display: inline-block; padding: 1px 6px; border-radius: 4px;
+  font-size: 11px; margin-right: 4px;
+}
+.tag-preference { background: #1f3a2d; color: var(--green); }
+.tag-fact { background: #1a2744; color: var(--accent); }
+.tag-instruction { background: #3a2a1a; color: var(--orange); }
+.tag-general { background: #2a2a2a; color: var(--text2); }
+
+/* ── 路由环形图容器 ───────────────────────────── */
+.chart-container { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.donut-chart {
+  width: 120px; height: 120px; position: relative; flex-shrink: 0;
+}
+.donut-chart canvas { width: 100%; height: 100%; }
+.donut-center {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+}
+.donut-number { font-size: 22px; font-weight: 700; }
+.donut-label { font-size: 11px; color: var(--text2); }
+.chart-legend { display: flex; flex-direction: column; gap: 6px; }
+.legend-item { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.legend-dot {
+  width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+}
+
+/* ── 对话面板 ─────────────────────────────────── */
+.chat-layout { display: grid; grid-template-columns: 1fr 360px; gap: 16px; height: calc(100vh - 160px); }
+@media (max-width: 1000px) { .chat-layout { grid-template-columns: 1fr; } }
+
+.chat-box {
+  display: flex; flex-direction: column;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.chat-messages {
+  flex: 1; overflow-y: auto; padding: 16px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.chat-msg {
+  max-width: 80%; padding: 10px 14px; border-radius: 12px;
+  font-size: 14px; line-height: 1.6; word-break: break-word;
+  white-space: pre-wrap;
+}
+.chat-msg.user {
+  align-self: flex-end; background: #1a3a5c; border: 1px solid #264d73;
+}
+.chat-msg.assistant {
+  align-self: flex-start; background: var(--bg3); border: 1px solid var(--border);
+}
+.chat-msg .msg-meta {
+  font-size: 11px; color: var(--text2); margin-top: 4px;
+}
+.chat-input-area {
+  display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border);
+}
+.chat-input {
+  flex: 1; padding: 10px 14px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg3); color: var(--text);
+  font-size: 14px; outline: none; resize: none;
+}
+.chat-input:focus { border-color: var(--accent); }
+.chat-send {
+  padding: 10px 20px; border-radius: 8px; border: none;
+  background: var(--accent); color: #fff; font-size: 14px;
+  cursor: pointer; font-weight: 500; white-space: nowrap;
+}
+.chat-send:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ── 侧栏实时状态 ─────────────────────────────── */
+.sidebar-status { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.mini-card {
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px;
+}
+.mini-card h3 { font-size: 12px; color: var(--text2); margin-bottom: 8px; }
+
+/* ── 架构图 ───────────────────────────────────── */
+.arch-diagram {
+  text-align: center; padding: 30px; font-family: 'Courier New', monospace;
+  white-space: pre; font-size: 13px; line-height: 1.4;
+  color: var(--text2); overflow-x: auto;
+}
+
+/* ── 滚动条样式 ──────────────────────────────── */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text2); }
+
+/* ── 加载动画 ─────────────────────────────────── */
+.spinner {
+  display: inline-block; width: 14px; height: 14px;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  border-radius: 50%; animation: spin .6s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── 空状态 ───────────────────────────────────── */
+.empty-state {
+  text-align: center; padding: 40px; color: var(--text2); font-size: 14px;
+}
+/* ── 加载遮罩 ────────────────────────────────── */
+.loading-overlay {
+  position: fixed; inset: 0; background: rgba(15,17,23,0.92);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  z-index: 9999; transition: opacity .3s;
+}
+.loading-overlay.hidden { opacity: 0; pointer-events: none; }
+.loading-spinner {
+  width: 48px; height: 48px; border: 4px solid var(--border);
+  border-top-color: var(--accent); border-radius: 50%;
+  animation: spin 1s linear infinite; margin-bottom: 20px;
+}
+.loading-text { font-size: 18px; color: var(--text); margin-bottom: 8px; }
+.loading-sub { font-size: 13px; color: var(--text2); }
+
+/* ── 压力测试 ────────────────────────────── */
+.stress-controls {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.stress-controls input {
+  width: 100px; padding: 6px 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg3);
+  color: var(--text); font-size: 13px; text-align: center;
+}
+.btn-stress {
+  padding: 8px 18px; border-radius: 6px; border: none;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.btn-start { background: var(--green); color: #fff; }
+.btn-start:hover { background: #2ea043; }
+.btn-start:disabled { opacity: .5; cursor: not-allowed; }
+.btn-pause { background: var(--yellow); color: #000; }
+.btn-stop { background: var(--red); color: #fff; }
+.stress-progress {
+  margin-bottom: 16px;
+}
+.stress-progress-bar {
+  height: 24px; background: var(--bg3); border-radius: 12px;
+  overflow: hidden; position: relative;
+}
+.stress-progress-fill {
+  height: 100%; background: linear-gradient(90deg, var(--accent), var(--green));
+  border-radius: 12px; transition: width .3s; min-width: 0;
+}
+.stress-progress-text {
+  position: absolute; inset: 0; display: flex; align-items: center;
+  justify-content: center; font-size: 12px; font-weight: 600;
+}
+.timeline-chart {
+  width: 100%; height: 200px; position: relative;
+  background: var(--bg3); border-radius: 8px; overflow: hidden;
+}
+.timeline-canvas { width: 100%; height: 100%; }
+.stress-metric-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 900px) { .stress-metric-grid { grid-template-columns: repeat(2, 1fr); } }
+.metric-card {
+  background: var(--bg2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 14px; text-align: center;
+}
+.metric-value {
+  font-size: 28px; font-weight: 700; margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.metric-label { font-size: 12px; color: var(--text2); }</style>
+</head>
+<body>
+
+<!-- ═══════════════ 加载遮罩 ═══════════════ -->
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="loading-spinner"></div>
+  <div class="loading-text">🧠 正在加载智能体...</div>
+  <div class="loading-sub" id="loadingProgress">初始化中，请稍候</div>
+</div>
+
+<!-- ═══════════════ 顶栏 ═══════════════ -->
+<div class="header">
+  <h1>🧠 <span>Titans</span> 记忆管理智能体</h1>
+  <div class="header-meta">
+    <span><span class="status-dot" id="statusDot"></span>就绪</span>
+    <span>轮次: <b id="hdrTurn">0</b></span>
+    <span>设备: <b id="hdrDevice">—</b></span>
+    <span>模型: <b id="hdrModel">—</b></span>
+  </div>
+  <div class="header-actions">
+    <button class="btn" onclick="saveAll()">💾 保存</button>
+    <button class="btn btn-danger" onclick="clearAll()">🗑️ 清空</button>
+    <button class="btn" onclick="refreshAll()">🔄 刷新</button>
+  </div>
+</div>
+
+<!-- ═══════════════ 标签页 ═══════════════ -->
+<div class="tabs">
+  <div class="tab active" data-panel="dashboard">📊 总览</div>
+  <div class="tab" data-panel="working">📋 工作记忆</div>
+  <div class="tab" data-panel="longterm">🧠 长期记忆</div>
+  <div class="tab" data-panel="persistent">💾 持久记忆</div>
+  <div class="tab" data-panel="external">📚 外部记忆</div>
+  <div class="tab" data-panel="router">🚦 记忆路由</div>
+  <div class="tab" data-panel="chat">💬 对话</div>
+  <div class="tab" data-panel="stress">💥 压力测试</div>
+</div>
+
+<!-- ═══════════════ 面板内容 ═══════════════ -->
+<div class="main">
+
+  <!-- ── 总览面板 ────────────────────────── -->
+  <div class="panel active" id="panel-dashboard">
+    <!-- 概览卡片 -->
+    <div class="grid grid-4" style="margin-bottom:16px;">
+      <div class="card" style="border-left: 3px solid var(--accent);">
+        <div class="card-header"><span class="card-title"><span class="card-icon">📋</span> 工作记忆</span></div>
+        <div class="stat-row"><span class="stat-label">消息数</span><span class="stat-value" id="dWmMsgs">—</span></div>
+        <div class="stat-row"><span class="stat-label">Token 数</span><span class="stat-value" id="dWmTokens">—</span></div>
+        <div class="stat-row"><span class="stat-label">摘要状态</span><span class="stat-value" id="dWmSummary">—</span></div>
+        <div class="stat-row"><span class="stat-label">压缩次数</span><span class="stat-value" id="dWmCompress">—</span></div>
+      </div>
+      <div class="card" style="border-left: 3px solid var(--purple);">
+        <div class="card-header"><span class="card-title"><span class="card-icon">🧠</span> 长期记忆</span></div>
+        <div class="stat-row"><span class="stat-label">活跃槽位</span><span class="stat-value" id="dLtmSlots">—</span></div>
+        <div class="stat-row"><span class="stat-label">记忆条目</span><span class="stat-value" id="dLtmEntries">—</span></div>
+        <div class="stat-row"><span class="stat-label">平均惊奇度</span><span class="stat-value" id="dLtmSurprise">—</span></div>
+        <div class="progress-bar"><div class="progress-fill progress-accent" id="dLtmBar" style="width:0%"></div></div>
+      </div>
+      <div class="card" style="border-left: 3px solid var(--green);">
+        <div class="card-header"><span class="card-title"><span class="card-icon">💾</span> 持久记忆</span></div>
+        <div class="stat-row"><span class="stat-label">总条目</span><span class="stat-value" id="dPmEntries">—</span></div>
+        <div class="stat-row"><span class="stat-label">嵌入数</span><span class="stat-value" id="dPmEmbed">—</span></div>
+        <div class="stat-row"><span class="stat-label">参数形状</span><span class="stat-value" id="dPmParams">—</span></div>
+        <div id="dPmCategories" style="margin-top:6px;"></div>
+      </div>
+      <div class="card" style="border-left: 3px solid var(--cyan);">
+        <div class="card-header"><span class="card-title"><span class="card-icon">📚</span> 外部记忆</span></div>
+        <div class="stat-row"><span class="stat-label">Chunk 数</span><span class="stat-value" id="dExtChunks">—</span></div>
+        <div class="stat-row"><span class="stat-label">来源数</span><span class="stat-value" id="dExtSources">—</span></div>
+        <div id="dExtSourceList" style="margin-top:6px;"></div>
+      </div>
+    </div>
+
+    <!-- 路由 + 缓存 -->
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-header"><span class="card-title"><span class="card-icon">🚦</span> 记忆路由统计</span></div>
+        <div id="dRouterContent" class="empty-state">暂无路由记录</div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title"><span class="card-icon">⚡</span> 嵌入缓存</span></div>
+        <div class="stat-row"><span class="stat-label">缓存大小</span><span class="stat-value" id="dCacheSize">—</span></div>
+        <div class="stat-row"><span class="stat-label">命中次数</span><span class="stat-value" id="dCacheHits">—</span></div>
+        <div class="stat-row"><span class="stat-label">未命中次数</span><span class="stat-value" id="dCacheMiss">—</span></div>
+        <div class="stat-row"><span class="stat-label">命中率</span><span class="stat-value" id="dCacheRate">—</span></div>
+        <div class="progress-bar"><div class="progress-fill progress-green" id="dCacheBar" style="width:0%"></div></div>
+      </div>
+    </div>
+
+    <!-- 架构图 -->
+    <div class="card" style="margin-top:16px;">
+      <div class="card-header"><span class="card-title"><span class="card-icon">🏗️</span> 系统架构</span></div>
+      <div class="arch-diagram">
+┌───────────────────────────────────────────────────────────┐
+│                      Memory Agent                          │
+│                                                            │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  │
+│  │  Working  │  │ Long-Term│  │Persistent│  │ External  │  │
+│  │  Memory   │  │  Memory  │  │  Memory  │  │  Memory   │  │
+│  │  (Core)   │  │ (Neural) │  │ (Params) │  │  (RAG)    │  │
+│  └─────┬─────┘  └─────┬────┘  └─────┬────┘  └─────┬────┘  │
+│        │              │              │              │       │
+│        └──────────────┼──────────────┼──────────────┘       │
+│                       ▼                                     │
+│              ┌─────────────────┐                            │
+│              │   记忆路由器     │ ← 关键词 + LLM 意图分类   │
+│              └────────┬────────┘                            │
+│                       ▼                                     │
+│              ┌─────────────────┐                            │
+│              │  Qwen2.5-7B-    │                            │
+│              │  Instruct       │                            │
+│              └─────────────────┘                            │
+└───────────────────────────────────────────────────────────┘
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 工作记忆面板 ────────────────────── -->
+  <div class="panel" id="panel-working">
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-header"><span class="card-title">📊 状态统计</span></div>
+        <div class="stat-row"><span class="stat-label">消息数</span><span class="stat-value" id="wmMsgs">—</span></div>
+        <div class="stat-row"><span class="stat-label">总字符数</span><span class="stat-value" id="wmChars">—</span></div>
+        <div class="stat-row"><span class="stat-label">估计 Token 数</span><span class="stat-value" id="wmTokens">—</span></div>
+        <div class="stat-row"><span class="stat-label">摘要长度</span><span class="stat-value" id="wmSumLen">—</span></div>
+        <div class="stat-row"><span class="stat-label">归档长度</span><span class="stat-value" id="wmArchLen">—</span></div>
+        <div class="stat-row"><span class="stat-label">压缩次数</span><span class="stat-value" id="wmCompCount">—</span></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">📝 摘要预览</span></div>
+        <div id="wmSummaryPreview" class="empty-state" style="text-align:left; font-size:13px; white-space:pre-wrap; max-height:300px; overflow-y:auto;">尚无摘要</div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px;">
+      <div class="card-header"><span class="card-title">💬 最近消息</span></div>
+      <div id="wmMessageList" class="entry-list empty-state">尚无消息</div>
+    </div>
+  </div>
+
+  <!-- ── 长期记忆面板 ────────────────────── -->
+  <div class="panel" id="panel-longterm">
+    <div class="grid grid-3" style="margin-bottom:16px;">
+      <div class="card">
+        <div class="card-header"><span class="card-title">📊 总览</span></div>
+        <div class="stat-row"><span class="stat-label">总槽位</span><span class="stat-value" id="ltmTotalSlots">—</span></div>
+        <div class="stat-row"><span class="stat-label">活跃槽位</span><span class="stat-value" id="ltmActiveSlots">—</span></div>
+        <div class="stat-row"><span class="stat-label">利用率</span><span class="stat-value" id="ltmUtil">—</span></div>
+        <div class="progress-bar"><div class="progress-fill progress-accent" id="ltmUtilBar" style="width:0%"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">🧮 记忆统计</span></div>
+        <div class="stat-row"><span class="stat-label">条目数</span><span class="stat-value" id="ltmNumEntries">—</span></div>
+        <div class="stat-row"><span class="stat-label">平均惊奇度</span><span class="stat-value" id="ltmAvgSurprise">—</span></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">📄 文本摘要</span></div>
+        <div id="ltmSummaryText" class="empty-state" style="text-align:left; font-size:13px; white-space:pre-wrap; max-height:200px; overflow-y:auto;">记忆为空</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><span class="card-title">📋 记忆条目 (按重要性排序)</span></div>
+      <div id="ltmEntryList" class="entry-list empty-state">暂无条目</div>
+    </div>
+  </div>
+
+  <!-- ── 持久记忆面板 ────────────────────── -->
+  <div class="panel" id="panel-persistent">
+    <div class="grid grid-2" style="margin-bottom:16px;">
+      <div class="card">
+        <div class="card-header"><span class="card-title">📊 统计</span></div>
+        <div class="stat-row"><span class="stat-label">总条目</span><span class="stat-value" id="pmTotal">—</span></div>
+        <div class="stat-row"><span class="stat-label">嵌入数</span><span class="stat-value" id="pmEmbeddings">—</span></div>
+        <div class="stat-row"><span class="stat-label">参数形状</span><span class="stat-value" id="pmParamsShape">—</span></div>
+        <div id="pmCategoryChart" style="margin-top:12px;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">📝 持久上下文</span></div>
+        <div id="pmContext" class="empty-state" style="text-align:left; font-size:13px; white-space:pre-wrap; max-height:400px; overflow-y:auto;">无持久记忆</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><span class="card-title">📋 所有条目</span></div>
+      <div id="pmEntryList" class="entry-list empty-state">暂无条目</div>
+    </div>
+  </div>
+
+  <!-- ── 外部记忆面板 ────────────────────── -->
+  <div class="panel" id="panel-external">
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-header"><span class="card-title">📊 RAG 状态</span></div>
+        <div class="stat-row"><span class="stat-label">总 Chunk 数</span><span class="stat-value" id="extTotalChunks">—</span></div>
+        <div class="stat-row"><span class="stat-label">来源数</span><span class="stat-value" id="extNumSources">—</span></div>
+        <div id="extSourceDetails" style="margin-top:10px;"></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">📂 加载文档</span></div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <input type="text" id="loadPathInput" class="chat-input" placeholder="输入文件或目录路径..." style="font-size:13px;">
+          <button class="btn" onclick="loadDocs()" style="white-space:nowrap;">📂 加载</button>
+        </div>
+        <div id="loadResult" style="font-size:13px; color:var(--text2);"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 路由面板 ────────────────────────── -->
+  <div class="panel" id="panel-router">
+    <div class="grid grid-3">
+      <div class="card">
+        <div class="card-header"><span class="card-title">📊 总路由次数</span></div>
+        <div style="text-align:center; padding:20px;">
+          <div style="font-size:48px; font-weight:700; color:var(--accent);" id="rtTotal">0</div>
+          <div style="font-size:13px; color:var(--text2);">总路由</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">🔍 按方法</span></div>
+        <div id="rtByMethod" class="empty-state">暂无数据</div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">📂 按查询类型</span></div>
+        <div id="rtByType" class="empty-state">暂无数据</div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px;">
+      <div class="card-header"><span class="card-title">🧠 按记忆源调用次数</span></div>
+      <div id="rtByMemory" class="empty-state">暂无数据</div>
+    </div>
+  </div>
+
+  <!-- ── 对话面板 ────────────────────────── -->
+  <div class="panel" id="panel-chat">
+    <div class="chat-layout">
+      <div class="chat-box">
+        <div class="chat-messages" id="chatMessages">
+          <div class="empty-state">输入消息开始对话 💬</div>
+        </div>
+        <div class="chat-input-area">
+          <textarea id="chatInput" class="chat-input" rows="1" placeholder="输入消息..." onkeydown="handleChatKey(event)"></textarea>
+          <button class="chat-send" id="chatSendBtn" onclick="sendChat()">发送</button>
+        </div>
+      </div>
+      <div class="sidebar-status">
+        <div class="mini-card">
+          <h3>📋 工作记忆</h3>
+          <div class="stat-row"><span class="stat-label">消息</span><span class="stat-value" id="sWmMsgs">—</span></div>
+          <div class="stat-row"><span class="stat-label">Tokens</span><span class="stat-value" id="sWmTokens">—</span></div>
+        </div>
+        <div class="mini-card">
+          <h3>🧠 长期记忆</h3>
+          <div class="stat-row"><span class="stat-label">活跃</span><span class="stat-value" id="sLtmActive">—</span></div>
+          <div class="stat-row"><span class="stat-label">利用率</span><span class="stat-value" id="sLtmUtil">—</span></div>
+          <div class="progress-bar"><div class="progress-fill progress-accent" id="sLtmBar" style="width:0%"></div></div>
+        </div>
+        <div class="mini-card">
+          <h3>💾 持久记忆</h3>
+          <div class="stat-row"><span class="stat-label">条目</span><span class="stat-value" id="sPmEntries">—</span></div>
+        </div>
+        <div class="mini-card">
+          <h3>📚 外部记忆</h3>
+          <div class="stat-row"><span class="stat-label">Chunks</span><span class="stat-value" id="sExtChunks">—</span></div>
+        </div>
+        <div class="mini-card">
+          <h3>🚦 路由</h3>
+          <div class="stat-row"><span class="stat-label">总次数</span><span class="stat-value" id="sRtTotal">—</span></div>
+        </div>
+        <div class="mini-card">
+          <h3>⚡ 缓存</h3>
+          <div class="stat-row"><span class="stat-label">命中率</span><span class="stat-value" id="sCacheRate">—</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 压力测试面板 ────────────────── -->
+  <div class="panel" id="panel-stress">
+    <!-- 控制栏 -->
+    <div class="stress-controls">
+      <span style="font-size:13px; color:var(--text2);">轮数:</span>
+      <input type="number" id="stressRounds" value="10000" min="10" max="100000" step="100">
+      <button class="btn-stress btn-start" id="stressStartBtn" onclick="startStress()">▶ 启动测试</button>
+      <button class="btn-stress btn-pause" id="stressPauseBtn" onclick="pauseStress()" style="display:none;">⏸ 暂停</button>
+      <button class="btn-stress btn-stop" id="stressStopBtn" onclick="stopStress()" style="display:none;">■ 停止</button>
+      <span id="stressStatusLabel" style="font-size:13px; color:var(--text2); margin-left:auto;"></span>
+    </div>
+
+    <!-- 进度条 -->
+    <div class="stress-progress">
+      <div class="stress-progress-bar">
+        <div class="stress-progress-fill" id="stressBar" style="width:0%"></div>
+        <div class="stress-progress-text" id="stressBarText">0 / 0</div>
+      </div>
+    </div>
+
+    <!-- 关键指标 -->
+    <div class="stress-metric-grid" style="margin-bottom:16px;">
+      <div class="metric-card">
+        <div class="metric-value" id="smRound" style="color:var(--accent);">0</div>
+        <div class="metric-label">当前轮次</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value" id="smRPS" style="color:var(--green);">0</div>
+        <div class="metric-label">轮次/秒</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value" id="smAvgTime" style="color:var(--yellow);">0</div>
+        <div class="metric-label">平均响应(s)</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value" id="smErrors" style="color:var(--red);">0</div>
+        <div class="metric-label">错误数</div>
+      </div>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom:16px;">
+      <!-- 记忆变化曲线 -->
+      <div class="card">
+        <div class="card-header"><span class="card-title"><span class="card-icon">📈</span> 记忆演变曲线</span></div>
+        <div class="timeline-chart">
+          <canvas id="memoryChart" class="timeline-canvas"></canvas>
+        </div>
+        <div style="display:flex; gap:16px; margin-top:8px; flex-wrap:wrap; font-size:11px;">
+          <span><span style="color:var(--accent);">●</span> 工作记忆(tokens)</span>
+          <span><span style="color:var(--purple);">●</span> 长期记忆(条目)</span>
+          <span><span style="color:var(--green);">●</span> 持久记忆(条目)</span>
+          <span><span style="color:var(--yellow);">●</span> 压缩次数</span>
+        </div>
+      </div>
+
+      <!-- 消息类型分布 -->
+      <div class="card">
+        <div class="card-header"><span class="card-title"><span class="card-icon">📊</span> 消息类型分布</span></div>
+        <div id="stressByType" class="empty-state">启动测试后显示</div>
+      </div>
+    </div>
+
+    <div class="grid grid-2">
+      <!-- 详细指标 -->
+      <div class="card">
+        <div class="card-header"><span class="card-title"><span class="card-icon">⚡</span> 性能指标</span></div>
+        <div class="stat-row"><span class="stat-label">总耗时</span><span class="stat-value" id="smElapsed">0s</span></div>
+        <div class="stat-row"><span class="stat-label">最快响应</span><span class="stat-value" id="smMinTime">0s</span></div>
+        <div class="stat-row"><span class="stat-label">最慢响应</span><span class="stat-value" id="smMaxTime">0s</span></div>
+        <div class="stat-row"><span class="stat-label">轮次/分钟</span><span class="stat-value" id="smRPM">0</span></div>
+        <div class="stat-row"><span class="stat-label">预估剩余</span><span class="stat-value" id="smETA">--</span></div>
+      </div>
+
+      <!-- 记忆快照 -->
+      <div class="card">
+        <div class="card-header"><span class="card-title"><span class="card-icon">📸</span> 当前记忆状态</span></div>
+        <div class="stat-row"><span class="stat-label">工作记忆 Tokens</span><span class="stat-value" id="ssWmTokens">0</span></div>
+        <div class="stat-row"><span class="stat-label">工作记忆 压缩次数</span><span class="stat-value" id="ssWmCompress">0</span></div>
+        <div class="stat-row"><span class="stat-label">长期记忆 条目</span><span class="stat-value" id="ssLtmEntries">0</span></div>
+        <div class="stat-row"><span class="stat-label">长期记忆 利用率</span><span class="stat-value" id="ssLtmUtil">0%</span></div>
+        <div class="stat-row"><span class="stat-label">长期记忆 平均惊奇度</span><span class="stat-value" id="ssLtmSurprise">0</span></div>
+        <div class="stat-row"><span class="stat-label">持久记忆 条目</span><span class="stat-value" id="ssPmEntries">0</span></div>
+        <div class="stat-row"><span class="stat-label">缓存命中 / 未中</span><span class="stat-value" id="ssCacheHM">0 / 0</span></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  状态管理
+// ═══════════════════════════════════════════════════════════
+
+let currentTab = 'dashboard';
+let autoRefreshTimer = null;
+let _autoRefreshInterval = 5000;  // 默认5秒
+
+// ── 标签切换 ──────────────────────────────────────────
+
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    const panelId = tab.dataset.panel;
+    document.getElementById('panel-' + panelId).classList.add('active');
+    currentTab = panelId;
+    refreshCurrentPanel();
+  });
+});
+
+// ── API 调用 ──────────────────────────────────────────
+
+async function apiFetch(url, opts) {
+  try {
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    // 处理加载中状态
+    if (data && data.loading !== undefined) {
+      const overlay = document.getElementById('loadingOverlay');
+      const dot = document.getElementById('statusDot');
+      if (data.loading) {
+        overlay.classList.remove('hidden');
+        document.getElementById('loadingProgress').textContent = data.progress || '加载中...';
+        dot.style.background = 'var(--yellow)';
+        return null;  // 返回 null 表示数据未就绪
+      } else if (data.error && !data.loading) {
+        overlay.classList.remove('hidden');
+        document.getElementById('loadingProgress').textContent = '❌ ' + data.error;
+        dot.style.background = 'var(--red)';
+        return null;
+      }
+    }
+    // 模型已就绪
+    const overlay = document.getElementById('loadingOverlay');
+    if (!overlay.classList.contains('hidden')) {
+      overlay.classList.add('hidden');
+      document.getElementById('statusDot').style.background = 'var(--green)';
+    }
+    return data;
+  } catch (e) {
+    console.error('API error:', url, e);
+    return null;
+  }
+}
+
+// ── 总览刷新 ──────────────────────────────────────────
+
+async function refreshDashboard() {
+  const data = await apiFetch('/api/status');
+  if (!data) return;
+
+  // 顶栏
+  document.getElementById('hdrTurn').textContent = data.turn_count;
+  document.getElementById('hdrDevice').textContent = data.device;
+  document.getElementById('hdrModel').textContent = data.model.split('/').pop();
+
+  // 工作记忆卡片
+  const wm = data.working_memory;
+  document.getElementById('dWmMsgs').textContent = wm.num_messages;
+  document.getElementById('dWmTokens').textContent = wm.est_tokens.toLocaleString();
+  document.getElementById('dWmSummary').textContent = wm.has_summary ? `✅ (${wm.summary_length} 字)` : '❌ 无';
+  document.getElementById('dWmCompress').textContent = wm.compress_count;
+
+  // 长期记忆卡片
+  const ltm = data.long_term_memory;
+  document.getElementById('dLtmSlots').textContent = `${ltm.active_slots} / ${ltm.total_slots}`;
+  document.getElementById('dLtmEntries').textContent = ltm.num_entries;
+  document.getElementById('dLtmSurprise').textContent = ltm.avg_surprise.toFixed(3);
+  const ltmPct = (ltm.memory_utilization * 100).toFixed(1);
+  document.getElementById('dLtmBar').style.width = ltmPct + '%';
+
+  // 持久记忆卡片
+  const pm = data.persistent_memory;
+  document.getElementById('dPmEntries').textContent = pm.total_entries;
+  document.getElementById('dPmEmbed').textContent = pm.total_embeddings;
+  document.getElementById('dPmParams').textContent = pm.persistent_params_shape.join(' × ');
+  const catHtml = Object.entries(pm.categories || {}).map(([k, v]) =>
+    `<span class="entry-tag tag-${k}">${k}: ${v}</span>`
+  ).join(' ');
+  document.getElementById('dPmCategories').innerHTML = catHtml || '<span style="color:var(--text2);font-size:12px;">无分类</span>';
+
+  // 外部记忆卡片
+  const ext = data.external_memory;
+  document.getElementById('dExtChunks').textContent = ext.total_chunks;
+  document.getElementById('dExtSources').textContent = ext.num_sources;
+  const srcHtml = Object.entries(ext.sources || {}).map(([k, v]) =>
+    `<div class="stat-row"><span class="stat-label" style="font-size:12px;">${k}</span><span class="stat-value" style="font-size:12px;">${v}</span></div>`
+  ).join('');
+  document.getElementById('dExtSourceList').innerHTML = srcHtml;
+
+  // 路由统计
+  const rt = data.memory_router;
+  if (rt.total_routes > 0) {
+    let html = `<div class="stat-row"><span class="stat-label">总路由</span><span class="stat-value">${rt.total_routes}</span></div>`;
+    if (rt.by_method) {
+      Object.entries(rt.by_method).forEach(([k, v]) => {
+        html += `<div class="stat-row"><span class="stat-label">${k}</span><span class="stat-value">${v}</span></div>`;
+      });
+    }
+    document.getElementById('dRouterContent').innerHTML = html;
+    document.getElementById('dRouterContent').className = '';
+  }
+
+  // 缓存
+  const cache = data.embedding_cache;
+  document.getElementById('dCacheSize').textContent = `${cache.cache_size} / ${cache.cache_capacity}`;
+  document.getElementById('dCacheHits').textContent = cache.hits;
+  document.getElementById('dCacheMiss').textContent = cache.misses;
+  const cacheTotal = cache.hits + cache.misses;
+  const cacheRate = cacheTotal > 0 ? (cache.hits / cacheTotal * 100).toFixed(1) + '%' : '—';
+  document.getElementById('dCacheRate').textContent = cacheRate;
+  document.getElementById('dCacheBar').style.width = cacheTotal > 0 ? (cache.hits / cacheTotal * 100) + '%' : '0%';
+
+  // 侧栏状态同步
+  updateSidebar(data);
+}
+
+// ── 侧栏更新 ──────────────────────────────────────────
+
+function updateSidebar(data) {
+  if (!data) return;
+  const wm = data.working_memory;
+  const ltm = data.long_term_memory;
+  const pm = data.persistent_memory;
+  const ext = data.external_memory;
+  const rt = data.memory_router;
+  const cache = data.embedding_cache;
+
+  document.getElementById('sWmMsgs').textContent = wm.num_messages;
+  document.getElementById('sWmTokens').textContent = wm.est_tokens.toLocaleString();
+  document.getElementById('sLtmActive').textContent = `${ltm.active_slots}/${ltm.total_slots}`;
+  const ltmPct = (ltm.memory_utilization * 100).toFixed(1) + '%';
+  document.getElementById('sLtmUtil').textContent = ltmPct;
+  document.getElementById('sLtmBar').style.width = (ltm.memory_utilization * 100) + '%';
+  document.getElementById('sPmEntries').textContent = pm.total_entries;
+  document.getElementById('sExtChunks').textContent = ext.total_chunks;
+  document.getElementById('sRtTotal').textContent = rt.total_routes || 0;
+  const cacheTotal = cache.hits + cache.misses;
+  document.getElementById('sCacheRate').textContent = cacheTotal > 0 ? (cache.hits / cacheTotal * 100).toFixed(1) + '%' : '—';
+}
+
+// ── 工作记忆刷新 ──────────────────────────────────────
+
+async function refreshWorking() {
+  const data = await apiFetch('/api/working-memory');
+  if (!data) return;
+
+  const s = data.stats;
+  document.getElementById('wmMsgs').textContent = s.num_messages;
+  document.getElementById('wmChars').textContent = s.total_chars.toLocaleString();
+  document.getElementById('wmTokens').textContent = s.est_tokens.toLocaleString();
+  document.getElementById('wmSumLen').textContent = s.summary_length.toLocaleString() + ' 字符';
+  document.getElementById('wmArchLen').textContent = s.archival_length.toLocaleString() + ' 字符';
+  document.getElementById('wmCompCount').textContent = s.compress_count;
+
+  // 摘要预览
+  const sumEl = document.getElementById('wmSummaryPreview');
+  if (data.summary_preview) {
+    sumEl.textContent = data.summary_preview;
+    sumEl.className = '';
+    sumEl.style.cssText = 'text-align:left; font-size:13px; white-space:pre-wrap; max-height:300px; overflow-y:auto;';
+  } else {
+    sumEl.textContent = '尚无摘要';
+    sumEl.className = 'empty-state';
+  }
+
+  // 消息列表
+  const listEl = document.getElementById('wmMessageList');
+  if (data.recent_messages.length > 0) {
+    listEl.className = 'entry-list';
+    listEl.innerHTML = data.recent_messages.map(m => `
+      <div class="entry-item">
+        <span class="entry-tag ${m.role === 'user' ? 'tag-fact' : 'tag-general'}">${m.role === 'user' ? '👤 用户' : '🤖 助手'}</span>
+        <span>${escapeHtml(m.content)}</span>
+      </div>
+    `).join('');
+  } else {
+    listEl.innerHTML = '尚无消息';
+    listEl.className = 'entry-list empty-state';
+  }
+}
+
+// ── 长期记忆刷新 ──────────────────────────────────────
+
+async function refreshLongTerm() {
+  const data = await apiFetch('/api/long-term-memory');
+  if (!data) return;
+
+  const s = data.stats;
+  document.getElementById('ltmTotalSlots').textContent = s.total_slots;
+  document.getElementById('ltmActiveSlots').textContent = s.active_slots;
+  const util = (s.memory_utilization * 100).toFixed(1) + '%';
+  document.getElementById('ltmUtil').textContent = util;
+  document.getElementById('ltmUtilBar').style.width = (s.memory_utilization * 100) + '%';
+  document.getElementById('ltmNumEntries').textContent = s.num_entries;
+  document.getElementById('ltmAvgSurprise').textContent = s.avg_surprise.toFixed(4);
+
+  document.getElementById('ltmSummaryText').textContent = data.summary || '记忆为空';
+
+  const listEl = document.getElementById('ltmEntryList');
+  if (data.entries.length > 0) {
+    listEl.className = 'entry-list';
+    listEl.innerHTML = data.entries.map(e => `
+      <div class="entry-item">
+        <div>${escapeHtml(e.content)}</div>
+        <div class="entry-meta">
+          惊奇度: ${e.surprise_score} | 重要性: ${e.importance} | 访问: ${e.access_count}次
+        </div>
+      </div>
+    `).join('');
+  } else {
+    listEl.innerHTML = '暂无条目';
+    listEl.className = 'entry-list empty-state';
+  }
+}
+
+// ── 持久记忆刷新 ──────────────────────────────────────
+
+async function refreshPersistent() {
+  const data = await apiFetch('/api/persistent-memory');
+  if (!data) return;
+
+  const s = data.stats;
+  document.getElementById('pmTotal').textContent = s.total_entries;
+  document.getElementById('pmEmbeddings').textContent = s.total_embeddings;
+  document.getElementById('pmParamsShape').textContent = s.persistent_params_shape.join(' × ');
+
+  // 分类柱状图
+  const cats = s.categories || {};
+  const catEntries = Object.entries(cats);
+  if (catEntries.length > 0) {
+    const maxVal = Math.max(...catEntries.map(([,v]) => v), 1);
+    const catColors = { preference: 'var(--green)', fact: 'var(--accent)', instruction: 'var(--orange)', general: 'var(--text2)' };
+    let html = catEntries.map(([k, v]) => {
+      const pct = (v / maxVal * 100).toFixed(0);
+      const color = catColors[k] || 'var(--text2)';
+      return `
+        <div style="margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:2px;">
+            <span>${k}</span><span>${v}</span>
+          </div>
+          <div class="progress-bar"><div style="width:${pct}%; height:100%; background:${color}; border-radius:3px;"></div></div>
+        </div>`;
+    }).join('');
+    document.getElementById('pmCategoryChart').innerHTML = html;
+  }
+
+  // 上下文
+  const ctxEl = document.getElementById('pmContext');
+  if (data.context) {
+    ctxEl.textContent = data.context;
+    ctxEl.className = '';
+    ctxEl.style.cssText = 'text-align:left; font-size:13px; white-space:pre-wrap; max-height:400px; overflow-y:auto;';
+  }
+
+  // 条目列表
+  const listEl = document.getElementById('pmEntryList');
+  if (data.entries.length > 0) {
+    listEl.className = 'entry-list';
+    listEl.innerHTML = data.entries.map(e => `
+      <div class="entry-item">
+        <span class="entry-tag tag-${e.category}">${e.category}</span>
+        <span>${escapeHtml(e.content)}</span>
+        <div class="entry-meta">重要性: ${e.importance}</div>
+      </div>
+    `).join('');
+  } else {
+    listEl.innerHTML = '暂无条目';
+    listEl.className = 'entry-list empty-state';
+  }
+}
+
+// ── 外部记忆刷新 ──────────────────────────────────────
+
+async function refreshExternal() {
+  const data = await apiFetch('/api/external-memory');
+  if (!data) return;
+
+  const s = data.stats;
+  document.getElementById('extTotalChunks').textContent = s.total_chunks;
+  document.getElementById('extNumSources').textContent = s.num_sources;
+
+  const srcEl = document.getElementById('extSourceDetails');
+  const sources = s.sources || {};
+  if (Object.keys(sources).length > 0) {
+    srcEl.innerHTML = Object.entries(sources).map(([k, v]) => `
+      <div class="stat-row">
+        <span class="stat-label" style="font-size:12px;">📄 ${escapeHtml(k)}</span>
+        <span class="stat-value" style="font-size:12px;">${v} chunks</span>
+      </div>
+    `).join('');
+  } else {
+    srcEl.innerHTML = '<div class="empty-state" style="padding:10px;">无文档。使用右侧加载。</div>';
+  }
+}
+
+// ── 路由刷新 ──────────────────────────────────────────
+
+async function refreshRouter() {
+  const data = await apiFetch('/api/router');
+  if (!data) return;
+
+  const s = data.stats;
+  document.getElementById('rtTotal').textContent = s.total_routes || 0;
+
+  // 按方法
+  const methodEl = document.getElementById('rtByMethod');
+  if (s.by_method && Object.keys(s.by_method).length > 0) {
+    methodEl.className = '';
+    methodEl.innerHTML = renderBarChart(s.by_method, { keyword: 'var(--green)', llm: 'var(--accent)', fallback: 'var(--yellow)' });
+  }
+
+  // 按类型
+  const typeEl = document.getElementById('rtByType');
+  if (s.by_query_type && Object.keys(s.by_query_type).length > 0) {
+    typeEl.className = '';
+    typeEl.innerHTML = renderBarChart(s.by_query_type, {});
+  }
+
+  // 按记忆源
+  const memEl = document.getElementById('rtByMemory');
+  if (s.by_memory_used && Object.keys(s.by_memory_used).length > 0) {
+    const memColors = { working: 'var(--accent)', longterm: 'var(--purple)', persist: 'var(--green)', external: 'var(--cyan)' };
+    const memNames = { working: '工作记忆', longterm: '长期记忆', persist: '持久记忆', external: '外部记忆' };
+    memEl.className = '';
+    const transformed = {};
+    Object.entries(s.by_memory_used).forEach(([k, v]) => { transformed[memNames[k] || k] = v; });
+    const tColors = {};
+    Object.entries(s.by_memory_used).forEach(([k,]) => { tColors[memNames[k] || k] = memColors[k] || 'var(--text2)'; });
+    memEl.innerHTML = renderBarChart(transformed, tColors);
+  }
+}
+
+function renderBarChart(data, colors) {
+  const entries = Object.entries(data);
+  const maxVal = Math.max(...entries.map(([,v]) => v), 1);
+  const defaultColors = ['var(--accent)', 'var(--green)', 'var(--yellow)', 'var(--purple)', 'var(--cyan)', 'var(--orange)'];
+  return entries.map(([k, v], i) => {
+    const pct = (v / maxVal * 100).toFixed(0);
+    const color = colors[k] || defaultColors[i % defaultColors.length];
+    return `
+      <div style="margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:3px;">
+          <span>${k}</span><span style="font-weight:600;">${v}</span>
+        </div>
+        <div class="progress-bar"><div style="width:${pct}%; height:100%; background:${color}; border-radius:3px; transition: width .4s;"></div></div>
+      </div>`;
+  }).join('');
+}
+
+// ── 对话功能 ──────────────────────────────────────────
+
+async function sendChat() {
+  const input = document.getElementById('chatInput');
+  const msg = input.value.trim();
+  if (!msg) return;
+
+  const btn = document.getElementById('chatSendBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>';
+
+  // 添加用户消息
+  appendChatMsg('user', msg);
+  input.value = '';
+
+  // 发送请求
+  const data = await apiFetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: msg }),
+  });
+
+  btn.disabled = false;
+  btn.textContent = '发送';
+
+  if (data && data.response) {
+    appendChatMsg('assistant', data.response, `轮次 ${data.turn} | ${data.elapsed}s`);
+    if (data.status) updateSidebar(data.status);
+  } else {
+    appendChatMsg('assistant', '⚠️ 请求失败，请检查服务端日志。');
+  }
+}
+
+function appendChatMsg(role, content, meta) {
+  const container = document.getElementById('chatMessages');
+  // 清除空状态
+  const empty = container.querySelector('.empty-state');
+  if (empty) empty.remove();
+
+  const div = document.createElement('div');
+  div.className = 'chat-msg ' + role;
+  div.textContent = content;
+  if (meta) {
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'msg-meta';
+    metaDiv.textContent = meta;
+    div.appendChild(metaDiv);
+  }
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+function handleChatKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendChat();
+  }
+}
+
+// ── 操作 ──────────────────────────────────────────────
+
+async function saveAll() {
+  const data = await apiFetch('/api/save', { method: 'POST' });
+  if (data && data.ok) alert('✅ ' + data.message);
+}
+
+async function clearAll() {
+  if (!confirm('⚠️ 确定清空所有记忆？此操作不可撤销。')) return;
+  const data = await apiFetch('/api/clear', { method: 'POST' });
+  if (data && data.ok) {
+    alert('✅ ' + data.message);
+    refreshAll();
+    document.getElementById('chatMessages').innerHTML = '<div class="empty-state">输入消息开始对话 💬</div>';
+  }
+}
+
+async function loadDocs() {
+  const path = document.getElementById('loadPathInput').value.trim();
+  if (!path) return;
+
+  const resultEl = document.getElementById('loadResult');
+  resultEl.innerHTML = '<span class="spinner"></span> 加载中...';
+
+  const data = await apiFetch('/api/load-file', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+
+  if (data && data.ok) {
+    resultEl.textContent = '✅ ' + data.message;
+    refreshExternal();
+  } else {
+    resultEl.textContent = '❌ ' + (data ? data.error : '请求失败');
+  }
+}
+
+// ── 工具函数 ──────────────────────────────────────────
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+// ── 面板刷新路由 ──────────────────────────────────────
+
+async function refreshCurrentPanel() {
+  switch (currentTab) {
+    case 'dashboard': await refreshDashboard(); break;
+    case 'working': await refreshWorking(); break;
+    case 'longterm': await refreshLongTerm(); break;
+    case 'persistent': await refreshPersistent(); break;
+    case 'external': await refreshExternal(); break;
+    case 'router': await refreshRouter(); break;
+    case 'chat': await refreshDashboard(); break;
+    case 'stress': await refreshStress(); break;
+  }
+}
+
+async function refreshAll() {
+  await refreshDashboard();
+}
+
+// ── 启动 ──────────────────────────────────────────────
+
+document.addEventListener('DOMContentLoaded', () => {
+  refreshAll();
+  // 自动刷新当前面板
+  autoRefreshTimer = setInterval(refreshCurrentPanel, _autoRefreshInterval);
+});
+
+// ══════════════════════════════════════════════════════════
+//  压力测试
+// ══════════════════════════════════════════════════════════
+
+let stressRefreshTimer = null;
+
+async function startStress() {
+  const rounds = parseInt(document.getElementById('stressRounds').value) || 10000;
+  const data = await apiFetch('/api/stress-test/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rounds }),
+  });
+  if (data && data.ok) {
+    document.getElementById('stressStartBtn').disabled = true;
+    document.getElementById('stressPauseBtn').style.display = '';
+    document.getElementById('stressStopBtn').style.display = '';
+    // 加快全局刷新
+    _autoRefreshInterval = 2000;
+    if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+    autoRefreshTimer = setInterval(refreshCurrentPanel, _autoRefreshInterval);
+    // 专用刷新
+    if (stressRefreshTimer) clearInterval(stressRefreshTimer);
+    stressRefreshTimer = setInterval(refreshStress, 2000);
+  } else if (data) {
+    alert(data.error || '启动失败');
+  }
+}
+
+async function stopStress() {
+  await apiFetch('/api/stress-test/stop', { method: 'POST' });
+  if (stressRefreshTimer) { clearInterval(stressRefreshTimer); stressRefreshTimer = null; }
+  // 恢复全局刷新速度
+  _autoRefreshInterval = 5000;
+  if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+  autoRefreshTimer = setInterval(refreshCurrentPanel, _autoRefreshInterval);
+  document.getElementById('stressStartBtn').disabled = false;
+  document.getElementById('stressPauseBtn').style.display = 'none';
+  document.getElementById('stressStopBtn').style.display = 'none';
+  await refreshStress();
+}
+
+async function pauseStress() {
+  const data = await apiFetch('/api/stress-test/pause', { method: 'POST' });
+  if (data && data.ok) {
+    const btn = document.getElementById('stressPauseBtn');
+    btn.textContent = data.paused ? '▶ 恢复' : '⏸ 暂停';
+  }
+}
+
+async function refreshStress() {
+  const data = await apiFetch('/api/stress-test/status');
+  if (!data) return;
+
+  // 进度
+  document.getElementById('stressBar').style.width = data.progress + '%';
+  document.getElementById('stressBarText').textContent =
+    `${data.current_round.toLocaleString()} / ${data.total_rounds.toLocaleString()} (${data.progress}%)`;
+
+  // 关键指标
+  document.getElementById('smRound').textContent = data.current_round.toLocaleString();
+  document.getElementById('smRPS').textContent = data.rounds_per_second.toFixed(2);
+  document.getElementById('smAvgTime').textContent = data.avg_response_time.toFixed(2);
+  document.getElementById('smErrors').textContent = data.errors;
+
+  // 详细指标
+  const elapsed = data.elapsed;
+  const h = Math.floor(elapsed / 3600);
+  const m = Math.floor((elapsed % 3600) / 60);
+  const s = Math.floor(elapsed % 60);
+  document.getElementById('smElapsed').textContent =
+    h > 0 ? `${h}h ${m}m ${s}s` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+  document.getElementById('smMinTime').textContent = data.min_response_time + 's';
+  document.getElementById('smMaxTime').textContent = data.max_response_time + 's';
+
+  const rpm = data.elapsed > 0 ? (data.current_round / data.elapsed * 60).toFixed(1) : '0';
+  document.getElementById('smRPM').textContent = rpm;
+
+  // ETA
+  if (data.running && data.rounds_per_second > 0) {
+    const remaining = data.total_rounds - data.current_round;
+    const etaSec = remaining / data.rounds_per_second;
+    const etaH = Math.floor(etaSec / 3600);
+    const etaM = Math.floor((etaSec % 3600) / 60);
+    const etaS = Math.floor(etaSec % 60);
+    document.getElementById('smETA').textContent =
+      etaH > 0 ? `${etaH}h ${etaM}m` : etaM > 0 ? `${etaM}m ${etaS}s` : `${etaS}s`;
+  } else {
+    document.getElementById('smETA').textContent = data.finished ? '已完成' : '--';
+  }
+
+  // 状态标签
+  const label = document.getElementById('stressStatusLabel');
+  if (data.running && !data.paused) {
+    label.innerHTML = '<span class="spinner"></span> 运行中...';
+  } else if (data.paused) {
+    label.textContent = '⏸ 已暂停';
+  } else if (data.finished) {
+    label.textContent = '✅ 测试完成';
+    document.getElementById('stressStartBtn').disabled = false;
+    document.getElementById('stressPauseBtn').style.display = 'none';
+    document.getElementById('stressStopBtn').style.display = 'none';
+    if (stressRefreshTimer) { clearInterval(stressRefreshTimer); stressRefreshTimer = null; }
+    // 恢复全局刷新速度
+    _autoRefreshInterval = 5000;
+    if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+    autoRefreshTimer = setInterval(refreshCurrentPanel, _autoRefreshInterval);
+  }
+
+  // 消息类型分布
+  if (data.by_type && Object.keys(data.by_type).length > 0) {
+    const typeNames = {
+      personal: '👤 个人信息', preference: '❤️ 偏好', knowledge: '📚 知识问答',
+      recall: '🔍 回忆测试', instruction: '📌 指令', casual: '💬 闲聊', reasoning: '🧠 复杂推理'
+    };
+    const typeColors = {
+      personal: 'var(--accent)', preference: 'var(--green)', knowledge: 'var(--purple)',
+      recall: 'var(--yellow)', instruction: 'var(--orange)', casual: 'var(--text2)', reasoning: 'var(--cyan)'
+    };
+    const transformed = {};
+    const tColors = {};
+    for (const [k, v] of Object.entries(data.by_type)) {
+      transformed[typeNames[k] || k] = v;
+      tColors[typeNames[k] || k] = typeColors[k] || 'var(--text2)';
+    }
+    document.getElementById('stressByType').className = '';
+    document.getElementById('stressByType').innerHTML = renderBarChart(transformed, tColors);
+  }
+
+  // 记忆快照 → 当前状态
+  const snaps = data.memory_snapshots || [];
+  if (snaps.length > 0) {
+    const last = snaps[snaps.length - 1];
+    document.getElementById('ssWmTokens').textContent = (last.wm_tokens || 0).toLocaleString();
+    document.getElementById('ssWmCompress').textContent = last.wm_compress || 0;
+    document.getElementById('ssLtmEntries').textContent = last.ltm_entries || 0;
+    document.getElementById('ssLtmUtil').textContent = ((last.ltm_util || 0) * 100).toFixed(1) + '%';
+    document.getElementById('ssLtmSurprise').textContent = (last.ltm_surprise || 0).toFixed(4);
+    document.getElementById('ssPmEntries').textContent = last.pm_entries || 0;
+    document.getElementById('ssCacheHM').textContent = `${(last.cache_hits||0).toLocaleString()} / ${(last.cache_misses||0).toLocaleString()}`;
+  }
+
+  // 绘制记忆演变曲线
+  drawMemoryChart(snaps);
+}
+
+function drawMemoryChart(snapshots) {
+  const canvas = document.getElementById('memoryChart');
+  if (!canvas || snapshots.length < 1) return;
+
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  ctx.scale(dpr, dpr);
+
+  const W = rect.width;
+  const H = rect.height;
+  const pad = { top: 15, right: 15, bottom: 40, left: 60 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // 数据系列
+  const series = [
+    { key: 'wm_tokens', color: '#58a6ff', label: 'WM Tokens', scale: 1 },
+    { key: 'ltm_entries', color: '#bc8cff', label: 'LTM', scale: 1 },
+    { key: 'pm_entries', color: '#3fb950', label: 'PM', scale: 1 },
+    { key: 'wm_compress', color: '#d29922', label: 'Compress', scale: 1 },
+  ];
+
+  // 找最大值用于归一化
+  let maxVal = 1;
+  for (const s of series) {
+    for (const snap of snapshots) {
+      maxVal = Math.max(maxVal, snap[s.key] || 0);
+    }
+  }
+
+  // 网格线
+  ctx.strokeStyle = '#30363d';
+  ctx.lineWidth = 0.5;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + plotH * (1 - i / 4);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(pad.left + plotW, y);
+    ctx.stroke();
+    ctx.fillStyle = '#8b949e';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(Math.round(maxVal * i / 4).toLocaleString(), pad.left - 5, y + 3);
+  }
+
+  // X轴标签
+  const xStep = Math.max(1, Math.floor(snapshots.length / 5));
+  ctx.fillStyle = '#8b949e';
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'center';
+  for (let i = 0; i < snapshots.length; i += xStep) {
+    const x = pad.left + (snapshots.length > 1 ? i / (snapshots.length - 1) : 0.5) * plotW;
+    ctx.fillText(snapshots[i].round.toLocaleString(), x, H - 5);
+  }
+
+  // 画线
+  for (const s of series) {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < snapshots.length; i++) {
+      const x = pad.left + (snapshots.length > 1 ? i / (snapshots.length - 1) : 0.5) * plotW;
+      const val = snapshots[i][s.key] || 0;
+      const y = pad.top + plotH * (1 - val / maxVal);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    // 只有1个数据点时画圆点
+    if (snapshots.length === 1) {
+      const x = pad.left + 0.5 * plotW;
+      const val = snapshots[0][s.key] || 0;
+      const y = pad.top + plotH * (1 - val / maxVal);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // X轴标题
+  ctx.fillStyle = '#8b949e';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('对话轮次 (round)', pad.left + plotW / 2, H - 2);
+
+  // Y轴标题
+  ctx.save();
+  ctx.translate(12, pad.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#8b949e';
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('记忆数值', 0, 0);
+  ctx.restore();
+
+  // 图例
+  const legendX = pad.left + 8;
+  let legendY = pad.top + 4;
+  ctx.font = '10px sans-serif';
+  for (const s of series) {
+    ctx.fillStyle = s.color;
+    ctx.fillRect(legendX, legendY, 14, 3);
+    ctx.fillStyle = '#c9d1d9';
+    ctx.textAlign = 'left';
+    ctx.fillText(s.label, legendX + 18, legendY + 4);
+    legendY += 13;
+  }
+}
+</script>
+</body>
+</html>

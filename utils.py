@@ -1,7 +1,11 @@
 """
 共享工具模块
 =============
-嵌入缓存、文本处理等跨模块通用工具。
+跨模块通用工具，包括:
+
+- **EmbeddingCache**: LRU 嵌入向量缓存 — 对话中同一文本可能被多次嵌入
+  （检索 + 写入 + 持久化），缓存可显著减少重复的 LLM 前向传播或 HTTP 请求。
+- **estimate_tokens**: 中英混合文本的粗略 token 数估算函数。
 """
 
 import logging
@@ -20,15 +24,20 @@ class EmbeddingCache:
     LRU 嵌入向量缓存
 
     对话中同一文本可能被多次嵌入（检索 + 写入 + 持久化），
-    缓存可显著减少重复的 LLM 前向传播。
+    缓存可显著减少重复的 LLM 前向传播或 Ollama HTTP 请求。
 
-    使用策略:
-      key = text[:KEY_TRUNC]  (截断防止超长 key，KEY_TRUNC=4096)
-      value = 嵌入向量 (cpu, float32)
-      淘汰 = LRU (least recently used)
+    实现细节:
+      - key = text[:KEY_TRUNC]  截断以防止超长 key 占用过多内存
+      - value 存储为 CPU float32 Tensor (分离设备，节省 GPU 显存)
+      - 命中时返回 .clone()，防止调用方就地修改缓存
+      - 淮汰策略: LRU (Least Recently Used)
+
+    Args:
+        max_size: 缓存容量，超过时驱逐最久未访问的条目
     """
 
-    # 缓存 key 截断长度（与 embedding_max_length 对齐）
+    # 缓存 key 截断长度 — 与 embedding_max_length 对齐，
+    # 确保同一文本的截断后 key 一致
     KEY_TRUNC = 4096
 
     def __init__(self, max_size: int = 256):
@@ -69,10 +78,12 @@ class EmbeddingCache:
 
     @property
     def hit_rate(self) -> float:
+        """缓存命中率 (0.0 ~ 1.0)，无访问时返回 0.0"""
         total = self.hits + self.misses
         return self.hits / total if total > 0 else 0.0
 
     def get_stats(self) -> dict:
+        """返回缓存统计信息 (供 API / 展示面板使用)"""
         return {
             "cache_size": self.size,
             "cache_capacity": self._max_size,
@@ -84,13 +95,21 @@ class EmbeddingCache:
 
 def estimate_tokens(text: str) -> int:
     """
-    粗略估算文本 token 数（针对中英混合文本优化）
+    粗略估算文本 token 数 — 针对中英混合文本优化
 
-    策略:
-      - CJK 字符约 1 字 ≈ 1.5 tokens (BPE 常见表现)
-      - ASCII 字符按空格分词，每词 ≈ 1.3 tokens
+    用于工作记忆窗口满度检测、记忆注入预算控制等场景，
+    无需精确但要求 O(n) 无额外内存分配。
 
-    比简单的 len//2 更准确，但仍为 O(n) 无额外分配。
+    Token 比例参考 (BPE/SentencePiece 经验值):
+      - 中文 CJK 字符: ~1.5 tokens/字 (常见字单独编码，生僻字被拆分)
+      - ASCII 英文:     ~1.3 tokens/词 (平均词长 ~4.5 字符)
+      - 标点/特殊字符:  ~1 token/字符
+
+    Args:
+        text: 输入文本
+
+    Returns:
+        估算的 token 数 (整数)
     """
     if not text:
         return 0
